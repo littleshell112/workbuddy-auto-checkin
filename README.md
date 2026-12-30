@@ -1,133 +1,91 @@
-# WorkBuddy Auto Checkin
+# WorkBuddy 每日积分自动签到（Windows 本地 IPC 版）
 
-每天自动领取 WorkBuddy 每日签到积分的 Windows 小工具。基于客户端**本地命名管道 IPC** 实现，不模拟鼠标点击、不依赖屏幕状态，锁屏 / 息屏 / 最小化均可静默完成，单次执行约 1～2 秒。
+![License](https://img.shields.io/badge/License-MIT-green.svg)
+![Python](https://img.shields.io/badge/Python-3.8%2B-blue.svg)
+![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6.svg)
+![Dependencies](https://img.shields.io/badge/Dependencies-Zero%20(Stdlib%20Only)-brightgreen.svg)
 
-> **English quick start:** Requires Windows + Python 3 + WorkBuddy desktop client (logged in once). Run `powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1`, then check `checkin.log`. Uninstall with `install.ps1 -Uninstall`.
+每天自动帮你领取 **WorkBuddy（腾讯 AI 编程 / 办公助手）** 每日签到积分的 Windows 静默工具。
 
----
+与传统抓取或解密本地 Token 的脚本不同，本项目直接走 WorkBuddy 客户端原生的**本地命名管道 IPC + HMAC-SHA256 双向认证**——**不模拟鼠标点击、不抓包、不读取也不存储任何账号凭据**，锁屏 / 息屏 / 最小化均可静默完成，单次执行约 1～2 秒。
 
-## 特性
+> **用大白话说为什么更安全**：这个脚本只跟你自己电脑里已登录的 WorkBuddy 客户端“内部传话”，不碰账号密码、不提取 Token、不联网上传任何信息，删掉文件夹就彻底干净。
 
-- **零 UI 依赖**：直接调用 WorkBuddy 客户端的本地 IPC 接口，不移动鼠标、不抢焦点、不怕弹窗遮挡。
-- **双向认证握手**：使用客户端生成的 `ticket` 做 HMAC-SHA256 双向 Proof 校验，不硬编码任何账号凭据。
-- **闭环核验**：先查签到状态 → 未签才领取 → 再查一次确认到账，避免漏签和重复请求。
-- **自动自愈**：若 IPC 端点不存在，脚本会自动拉起 WorkBuddy 客户端并等待其就绪。
-- **错过补签**：Windows 计划任务同时配置「每日定时」与「登录后 1 分钟补触发」，配合 `StartWhenAvailable`，关机错过时间开机后会补跑。
-- **零第三方依赖**：核心脚本仅使用 Python 标准库，无需 pip install。
+## 为什么选择本地 IPC 方案？
 
-## 工作原理
+WorkBuddy 5.8.3+ 客户端对本地 `accessToken` 做了加密，传统读取明文或抓取 Token 的方案容易失效且存在凭据泄露风险。本项目的差异化优势如下：
 
-```text
-~/.workbuddy/wbipc/endpoint.json  ──读取──>  endpoint (\\.\pipe\wbipc-<hash>)
-                                            ticket   (HMAC 密钥，本机动态生成)
-                                                    │
-                                                    ▼
-  session_hello ──> session_challenge ──> session_prove ──> session_hello_ack
-       │                  (双向 HMAC-SHA256 Proof 校验)
-       ▼
-  broker/GetPipe {"pipe": "wb.request"} ──> channel
-       │
-       ▼
-  <channel>/http.fetch (JSON-RPC over Named Pipe, body_b64)
-       ├─ POST /v2/billing/meter/checkin-activity-status   # 查今日是否已签
-       ├─ POST /v2/billing/meter/daily-checkin             # 未签则领取
-       └─ POST /v2/billing/meter/checkin-activity-status   # 复核到账
-```
+| 对比维度 | 本项目（本地 IPC 双向认证） | 传统抓取 / 解密 Token 方案 | WorkBuddy 内置自动化 |
+| :--- | :--- | :--- | :--- |
+| **账号安全** | **不读取 / 不存储 / 不解密 Token** | 需提取或解密 `accessToken` | 依赖客户端会话 |
+| **客户端升级适配** | **原生本地 IPC 握手，免抓包** | 加密规则变更后易失效或需重新抓包 | 随客户端更新 |
+| **依赖与成本** | **纯 Python 标准库、0 AI 积分消耗** | 常需第三方依赖或外部面板 | 每次执行消耗 AI 模型调用 |
+| **静默与自愈** | 锁屏运行 + 自动拉起客户端 + 闭环复核 | 依赖后台常驻或手动保活 | 依赖客户端前台状态 |
+
+## 核心特性
+
+- **零 UI 依赖**：直接调用本地 IPC 接口，不移动鼠标、不抢前台焦点、不怕弹窗遮挡。
+- **双向认证握手**：读取 `~/.workbuddy/wbipc/endpoint.json` 动态生成的 ticket 做 HMAC-SHA256 双向 Proof 校验，零硬编码凭据。
+- **闭环核验**：先查签到状态（`/v2/billing/meter/checkin-activity-status`）→ 未签才领取（`/v2/billing/meter/daily-checkin`）→ 再查一次确认到账，幂等防重复。
+- **自动自愈**：如果 IPC 端点未就绪，自动拉起 WorkBuddy 客户端并等待就绪后再执行。
+- **错过补签**：Windows 计划任务自动配置「每日定时（默认 09:30）」+「登录后 1 分钟补触发」+ `StartWhenAvailable`，关机错过也会在下次开机自动补领。
+- **零第三方依赖**：核心脚本 `src/wb_ipc_checkin.py` 仅使用 Python 标准库，无需 `pip install`。
 
 ## 环境要求
 
-| 项目 | 要求 |
-|---|---|
-| 操作系统 | Windows 10 / 11（命名管道 IPC 仅限 Windows） |
-| Python | 3.8+（推荐 3.11，纯标准库） |
-| WorkBuddy | 桌面客户端已安装并至少登录过一次（用于生成 `endpoint.json`） |
-| 权限 | 普通用户权限即可，无需管理员 |
+- **操作系统**：Windows 10 / 11（普通用户权限即可，无需管理员权限）
+- **Python**：Python 3.8+（推荐 3.11+）
+- **客户端**：已安装并至少登录过一次 WorkBuddy 桌面客户端
 
-## 一键安装
+## 快速开始（3 种方式任选其一）
 
-把仓库克隆或下载到本机任意目录，在仓库根目录执行：
+### 方式一：一句话让 AI 助手帮你装好（推荐）
+
+直接把下面这句话发给 **WorkBuddy**、Claude Code、Cursor 或任意支持终端的 AI 助手，它会自动克隆、配置定时任务并跑完首次验证：
+
+```text
+请克隆 https://github.com/littleshell112/workbuddy-auto-checkin，阅读 README.md 后帮我运行 scripts/install.ps1 完成 Windows 每日自动签到计划任务配置，并执行一次签到验证告诉我结果。
+```
+
+### 方式二：免 Git 下载 ZIP 安装（适合未安装 Git 的用户）
+
+1. 在本仓库右侧 **Releases** 下载最新压缩包（或点击绿色 `Code` → `Download ZIP`），解压到本地固定目录（例如 `D:\Tools\workbuddy-auto-checkin`，安装后请勿删除该文件夹）。
+2. 在解压后的文件夹空白处按住 `Shift` + 右键 → 打开终端/PowerShell，运行：
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1
+   ```
+3. 如需手动运行排查，直接双击 `scripts\run_checkin.bat`；如需卸载计划任务，运行 `powershell -ExecutionPolicy Bypass -File .\scripts\uninstall.ps1`。
+
+### 方式三：命令行安装（支持自定义参数）
 
 ```powershell
+git clone https://github.com/littleshell112/workbuddy-auto-checkin.git
+cd workbuddy-auto-checkin
+
+# 默认安装（每天 09:30 自动签到 + 登录后 1 分钟补签 + 立即跑一次测试）
 powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1
 ```
 
-安装脚本会自动完成：
+**常用自定义参数：**
 
-1. 查找 `pythonw.exe`（PATH → `py` launcher → `%LOCALAPPDATA%\Programs\Python` → `C:\Program Files\Python*`）；
-2. 检查 WorkBuddy 客户端与 IPC 端点是否存在，缺失时给出提示；
-3. 注册名为 `WorkBuddy_AutoCheckin` 的计划任务：每天 **09:30** 执行 + 每次登录 **1 分钟后** 补触发；
-4. 立即同步试跑一次并输出签到结果。
+| 参数 | 说明 | 示例 |
+| :--- | :--- | :--- |
+| `-Time` | 修改每日签到时间（24 小时制） | `-Time "08:30"` |
+| `-PythonPath` | 手动指定 `python.exe` 路径 | `-PythonPath "C:\Python311\python.exe"` |
+| `-NoLogonTrigger` | 关闭「开机登录后补触发」 | `-NoLogonTrigger` |
+| `-SkipTest` | 安装后不立即执行首次签到测试 | `-SkipTest` |
+| `-TaskName` | 自定义 Windows 计划任务名称 | `-TaskName "MyWorkBuddyCheckin"` |
+| `-Uninstall` | 卸载并移除计划任务 | `-Uninstall` |
 
-### 可选参数
-
-```powershell
-# 自定义每日执行时间
-.\scripts\install.ps1 -Time "08:00"
-
-# 指定 Python 路径（自动检测失败时）
-.\scripts\install.ps1 -PythonPath "D:\Python311\pythonw.exe"
-
-# 只要每日定时，不要登录补签
-.\scripts\install.ps1 -NoLogonTrigger
-
-# 跳过安装后的试跑
-.\scripts\install.ps1 -SkipTest
-
-# 修改任务名称
-.\scripts\install.ps1 -TaskName "My_WorkBuddy_Checkin"
-
-# 卸载计划任务（保留脚本和日志）
-.\scripts\install.ps1 -Uninstall
-# 或
-.\scripts\uninstall.ps1
-```
-
-## 手动运行与排查
-
-```bat
-scripts\run_checkin.bat
-```
-
-或直接调用核心脚本：
+**手动运行排查 / 卸载：**
 
 ```powershell
-& "$env:LOCALAPPDATA\Programs\Python\Python311\python.exe" .\src\wb_ipc_checkin.py
+# 手动触发一次并查看实时输出
+.\scripts\run_checkin.bat
+
+# 卸载计划任务
+powershell -ExecutionPolicy Bypass -File .\scripts\uninstall.ps1
 ```
-
-日志默认写入仓库根目录的 `checkin.log`，成功示例：
-
-```text
-[2026-12-30 09:30:01] [INFO] === WorkBuddy daily check-in started (native IPC) ===
-[2026-12-30 09:30:01] [INFO] Handshake succeeded, RPC channel ready.
-[2026-12-30 09:30:01] [INFO] Status: streak=70d, total_credits=7000, today_checked_in=False
-[2026-12-30 09:30:01] [INFO] Not checked in yet, claiming (expected +100)...
-[2026-12-30 09:30:02] [INFO] Claim succeeded: +100 credits, streak=71d
-[2026-12-30 09:30:02] [INFO] Verified: streak=71d, total_credits=7100
-```
-
-### 命令行与环境变量
-
-| 参数 / 环境变量 | 说明 |
-|---|---|
-| `--silent` / `--quiet` | 只写日志，不输出到控制台 |
-| `--log-file PATH` | 指定日志文件路径 |
-| `--endpoint-file PATH` / `WORKBUDDY_ENDPOINT_FILE` | 覆盖 `~/.workbuddy/wbipc/endpoint.json` |
-| `--workbuddy-exe PATH` / `WORKBUDDY_EXE` | 覆盖客户端默认路径 `%LOCALAPPDATA%\Programs\WorkBuddy\WorkBuddy.exe` |
-| `--no-launch` | 端点缺失时不自动拉起客户端，直接报错退出 |
-| `--connect-timeout N` | 等待命名管道秒数，默认 8 |
-| `--launch-timeout N` | 等待客户端启动秒数，默认 25 |
-
-退出码：`0` 表示今日已签到或领取成功；`1` 表示执行失败（详见日志）。
-
-## 签到记录证明（已脱敏）
-
-`proof/` 目录收录了一份实际运行 71 天的签到记录证明（账号昵称与本地路径已脱敏）：
-
-- [checkin-proof.png](./proof/checkin-proof.png) — 汇总图：连续签到 71 天、累计 7100 积分、自动领取成功 61 次及逐条明细
-- [checkin-log-evidence.png](./proof/checkin-log-evidence.png) — 最近 3 次完整领取与复核的原始日志节选
-- [checkin-records.txt](./proof/checkin-records.txt) — 61 条领取成功 + 61 条到账复核的原始日志摘录
-
-![WorkBuddy 签到积分领取证明（已脱敏）](./proof/checkin-proof.png)
 
 ## 目录结构
 
@@ -137,45 +95,32 @@ workbuddy-auto-checkin/
 ├── LICENSE
 ├── .gitignore
 ├── src/
-│   └── wb_ipc_checkin.py      # 核心实现（仅标准库）
-├── scripts/
-│   ├── install.ps1            # 一键安装 / 卸载入口
-│   ├── uninstall.ps1          # 移除计划任务
-│   └── run_checkin.bat        # 手动运行排查
-└── proof/                     # 脱敏后的签到记录证明
-    ├── checkin-proof.png
-    ├── checkin-log-evidence.png
-    └── checkin-records.txt
+│   └── wb_ipc_checkin.py        # 核心实现（仅 Python 标准库）
+└── scripts/
+    ├── install.ps1              # 安装 / 卸载 PowerShell 入口
+    ├── uninstall.ps1            # 移除计划任务
+    └── run_checkin.bat          # 手动运行排查
 ```
 
-## 从旧电脑迁移
+## 常见报错 3 秒自查（FAQ）
 
-1. 新电脑安装 WorkBuddy 并登录一次，确认 `~/.workbuddy/wbipc/endpoint.json` 已生成；
-2. 安装 Python 3（或把已有 Python 路径传给 `-PythonPath`）；
-3. 把仓库复制到新电脑任意目录，运行 `scripts\install.ps1`。
+| 现象 / 报错 | 原因 | 解决方法 |
+| :--- | :--- | :--- |
+| 提示找不到 `python` | 本机未安装 Python 或未加入 `PATH` | 从 Microsoft Store 安装 Python 3.11+，或在 `install.ps1` 中通过 `-PythonPath` 指定路径 |
+| 找不到 `endpoint.json` 或一直等待就绪 | WorkBuddy 未安装或尚未登录过 | 手动打开 WorkBuddy 完成一次登录，保持默认安装路径后重试 `scripts\run_checkin.bat` |
+| PowerShell 提示「禁止运行脚本」 | Windows 默认执行策略拦截 | 在命令中加上 `-ExecutionPolicy Bypass`（如上文方式二/三所示） |
+| 文件夹移动或删除后不再自动签到 | Windows 计划任务指向原解压路径 | 移动文件夹后重新执行一次 `scripts\install.ps1` 即可更新路径 |
+| 提示今日已签到 | 幂等保护正常生效 | 说明当天积分已到账，无需额外操作 |
 
-**不要复制旧电脑的 `endpoint.json`**：其中的管道名与 `ticket` 是客户端在本机动态生成的凭据，新电脑登录 WorkBuddy 后会自动生成自己的一份。签到积分和连续天数绑定的是**WorkBuddy 账号（云端）**，与电脑无关，迁移不会断签。
+## 安全说明与免责声明
 
-## 常见问题
+- **纯本地零外传**：脚本仅通过本机命名管道与已登录的 WorkBuddy 客户端通信，不向任何第三方服务器发送数据，不读取、不打印、不存储账号密码或 Token。
+- **使用边界**：建议仅用于个人单账号日常自动签到，请勿用于多账号批量脚本以规避平台风控。
+- **非官方声明**：本项目为独立开源工具（MIT License），与腾讯及 WorkBuddy 官方无任何隶属或合作关系，接口或活动规则若随版本调整请以官方为准。
 
-**Q：电脑锁屏 / 息屏 / WorkBuddy 最小化时能跑吗？**
-能。脚本不依赖窗口与屏幕，只要 WorkBuddy 客户端进程在运行（或能被自动拉起）即可。
+## 相关开源项目
 
-**Q：09:30 时电脑关机了怎么办？**
-计划任务开启了 `StartWhenAvailable`，开机后会补跑；另外登录 1 分钟后的触发器也会再核验一次，确保当天不漏签。
+如果你也在重度使用 WorkBuddy / Claude Code / Cursor / Codex，欢迎顺手看看我的另外两个开源项目：
 
-**Q：_workbuddy 客户端升级后失效了？**
-本项目依赖客户端内部 IPC 协议（非公开 API）。客户端若调整管道路径、握手方式或接口地址，脚本可能报错，一般升级脚本即可适配；欢迎提 Issue / PR。
-
-**Q：会不会重复领取积分？**
-不会。领取前先查 `today_checked_in`，今日已签直接返回；领取后再查一次做闭环确认。
-
-## 安全与合规说明
-
-- `ticket` 是客户端本地 IPC 的认证凭据，位于用户目录 `~/.workbuddy/wbipc/endpoint.json`；本仓库**不会**读取并上传它，也请不要把该文件提交到 Git 或分享给他人。
-- 本工具调用的是 WorkBuddy 客户端的本地内部接口，并非官方公开的自动化 SDK。使用请自行评估是否符合对应服务条款；如官方提供正式签到 API，建议优先使用官方方式。
-- 本软件按 MIT 协议开源，按「原样」提供，不附带任何担保。
-
-## License
-
-[MIT](./LICENSE) © 2026 WorkBuddy Auto Checkin Contributors
+- [**enterprise-agent-skills**](https://github.com/littleshell112/enterprise-agent-skills) — 面向国内政企售前、招投标与项目交付的 14 个开箱即用 Agent Skills（含防废标审查、标准 Word 自动排版与目录、PPT 策划、测试验收报告等，可直接导入 WorkBuddy）。
+- [**MemDock**](https://github.com/littleshell112/MemDock) — 本地优先的 Markdown 跨工具记忆层（MCP），已原生支持 WorkBuddy，零 Docker、零 Git 污染、内置写前密钥防泄露拦截。
