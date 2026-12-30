@@ -20,5 +20,6 @@ desktop.ini
 # Screenshots and temporary debug artifacts
 *.png
 *.jpg
+!proof/*.png
 *.tmp
 *.bak

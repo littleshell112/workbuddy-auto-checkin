@@ -119,6 +119,16 @@ scripts\run_checkin.bat
 
 退出码：`0` 表示今日已签到或领取成功；`1` 表示执行失败（详见日志）。
 
+## 签到记录证明（已脱敏）
+
+`proof/` 目录收录了一份实际运行 71 天的签到记录证明（账号昵称与本地路径已脱敏）：
+
+- [checkin-proof.png](./proof/checkin-proof.png) — 汇总图：连续签到 71 天、累计 7100 积分、自动领取成功 61 次及逐条明细
+- [checkin-log-evidence.png](./proof/checkin-log-evidence.png) — 最近 3 次完整领取与复核的原始日志节选
+- [checkin-records.txt](./proof/checkin-records.txt) — 61 条领取成功 + 61 条到账复核的原始日志摘录
+
+![WorkBuddy 签到积分领取证明（已脱敏）](./proof/checkin-proof.png)
+
 ## 目录结构
 
 ```text
@@ -128,10 +138,14 @@ workbuddy-auto-checkin/
 ├── .gitignore
 ├── src/
 │   └── wb_ipc_checkin.py      # 核心实现（仅标准库）
-└── scripts/
-    ├── install.ps1            # 一键安装 / 卸载入口
-    ├── uninstall.ps1          # 移除计划任务
-    └── run_checkin.bat        # 手动运行排查
+├── scripts/
+│   ├── install.ps1            # 一键安装 / 卸载入口
+│   ├── uninstall.ps1          # 移除计划任务
+│   └── run_checkin.bat        # 手动运行排查
+└── proof/                     # 脱敏后的签到记录证明
+    ├── checkin-proof.png
+    ├── checkin-log-evidence.png
+    └── checkin-records.txt
 ```
 
 ## 从旧电脑迁移
